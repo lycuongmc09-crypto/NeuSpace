@@ -146,7 +146,7 @@ private fun NeuSpaceApp(
                     shizukuStatus = shizukuStatus
                 )
 
-                2 -> GamesScreen()
+                2 -> GamesScreen(shizukuManager = shizukuManager)
                 else -> SettingsScreen()
             }
         }

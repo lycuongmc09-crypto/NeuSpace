@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,14 +25,23 @@ import com.neuspace.gamespace.data.DetectedGame
 import com.neuspace.gamespace.detect.GameDetector
 import com.neuspace.gamespace.ui.components.NeuButton
 import com.neuspace.gamespace.ui.components.NeuCard
+import com.neuspace.gamespace.shizuku.ShellCommands
+import com.neuspace.gamespace.shizuku.ShizukuManager
+import com.neuspace.gamespace.shizuku.ShizukuStatus
 import com.neuspace.gamespace.ui.components.NeuStatusPill
 import com.neuspace.gamespace.ui.theme.NeuColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
-fun GamesScreen() {
+fun GamesScreen(shizukuManager: ShizukuManager) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var games by remember { mutableStateOf<List<DetectedGame>>(emptyList()) }
     var expandedPackage by remember { mutableStateOf<String?>(null) }
+    var applyResults by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var applyingPackage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         games = GameDetector.scanInstalled(context)
@@ -104,6 +114,51 @@ fun GamesScreen() {
                                 },
                                 modifier = Modifier.weight(1f)
                             )
+                            NeuButton(
+                                text = "Áp preset này",
+                                onClick = {
+                                    if (shizukuManager.status() != ShizukuStatus.GRANTED) {
+                                        applyResults = applyResults + (game.packageName to
+                                            "Chưa cấp quyền Shizuku. Hãy xin quyền ở tab Trang chủ rồi thử lại.")
+                                    } else if (applyingPackage == null) {
+                                        applyingPackage = game.packageName
+                                        val profileToApply = profile
+                                        val packageName = game.packageName
+                                        scope.launch {
+                                            val resultText = try {
+                                                withContext(Dispatchers.IO) {
+                                                    val cmds =
+                                                        ShellCommands.applyProfileCmds(profileToApply)
+                                                    var okCount = 0
+                                                    var firstError: String? = null
+                                                    for (cmd in cmds) {
+                                                        val result = shizukuManager.exec(cmd)
+                                                        if (result.exitCode == 0) {
+                                                            okCount++
+                                                        } else if (firstError == null) {
+                                                            firstError = result.stderr.trim()
+                                                                .ifEmpty { result.stdout.trim() }
+                                                                .ifEmpty { "exit ${result.exitCode}" }
+                                                        }
+                                                    }
+                                                    if (okCount == cmds.size) {
+                                                        "Đã áp $okCount lệnh"
+                                                    } else {
+                                                        "Lỗi: ${firstError ?: "exit khác 0"}"
+                                                    }
+                                                }
+                                            } catch (e: Exception) {
+                                                "Lỗi: ${e.message ?: e.toString()}"
+                                            }
+                                            applyResults =
+                                                applyResults + (packageName to resultText)
+                                            applyingPackage = null
+                                        }
+                                    }
+                                },
+                                enabled = applyingPackage == null,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                     if (profile != null && isExpanded) {
@@ -120,6 +175,20 @@ fun GamesScreen() {
                     } else if (profile == null) {
                         Text(
                             text = "Chưa có preset riêng cho game này.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NeuColors.TextPrimary
+                        )
+                    }
+                    val applyResult = applyResults[game.packageName]
+                    if (applyResult != null) {
+                        Text(
+                            text = applyResult,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NeuColors.TextPrimary
+                        )
+                    } else if (applyingPackage == game.packageName) {
+                        Text(
+                            text = "Đang áp preset…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = NeuColors.TextPrimary
                         )
